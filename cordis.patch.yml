@@ -1,0 +1,6 @@
+- insert:
+    - id: dsh-self-evolve
+      name: dsh-self-evolve
+      config:
+        enabled: true
+        mode: apply

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Self-Evolve",
+    "description": "Auto-creates skills and remembers errors/lessons across sessions. On by default, zero extra model calls."
+  }
+}
