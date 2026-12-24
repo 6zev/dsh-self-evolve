@@ -1,7 +1,7 @@
 {
   "name": "dsh-self-evolve",
-  "version": "0.1.0",
-  "description": "DeepSeek Harness plugin: Hermes-style self-evolution — deterministic signal capture (Vietnamese + English), auto-created skills, lessons/errors memory, ledger + undo, curator. Defaults ON, zero extra model calls.",
+  "version": "0.2.0",
+  "description": "DeepSeek Harness plugin: Hermes/OpenMinis-style self-learning — agent proactively saves new techniques as skills + lessons/errors in-turn, background subagent review loop, deterministic candidate safety net (Vietnamese + English), ledger + undo, curator. Defaults ON.",
   "type": "module",
   "engines": {
     "node": ">=22",

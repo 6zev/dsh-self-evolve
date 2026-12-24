@@ -1,14 +1,17 @@
 # dsh-self-evolve — Tự tiến hóa cho DeepSeek Harness
 
-Plugin tự tiến hóa kiểu Hermes cho dsh: **tự tạo skill, ghi nhớ lỗi/bài học
-qua các phiên**. Mặc định **bật + tự ghi thẳng** (không staging chờ duyệt,
-không ngưỡng tích lũy im lặng), **không tốn thêm model call nào**.
+Plugin tự tiến hóa kiểu Hermes/OpenMinis cho dsh: **agent tự nhận ra kỹ thuật
+mới/khó/workaround và tự lưu thành skill, ghi nhớ lỗi/bài học qua các phiên**
+— không chờ ai nhắc. Mặc định **bật + tự ghi thẳng** (không staging chờ duyệt,
+không ngưỡng tích lũy im lặng).
 
-*English summary: Hermes-style self-evolution plugin for DeepSeek Harness.
-Deterministic signal capture (Vietnamese + English, zero extra model calls)
-queues learning candidates; the foreground model writes ordinary SKILL.md
-skills and bounded lessons via tools. Ledger + undo, curator, /evolve
-commands. Defaults ON and auto-apply.*
+*English summary: Hermes/OpenMinis-style self-learning for DeepSeek Harness.
+The agent proactively saves new techniques/hard-won fixes as ordinary
+SKILL.md skills and lessons in the same turn; a background subagent review
+(Hermes loop) periodically re-reads recent conversation and decides itself
+what to save/patch; a deterministic candidate queue (Vietnamese + English,
+zero extra model calls) is the safety net. Ledger + undo, curator,
+/evolve study. Defaults ON and auto-apply.*
 
 ## Vì sao không dùng plugin có sẵn?
 
@@ -16,14 +19,32 @@ commands. Defaults ON and auto-apply.*
 |---|---|---|---|---|
 | Mặc định | review nền, ngưỡng cadence 10, model có thể im lặng bỏ qua | `enabled: false`, draft chờ duyệt | bật, ghi thẳng | **bật, ghi thẳng** |
 | Tín hiệu tiếng Việt | không rõ | briefing tiếng Trung | regex Trung/Anh | **có, cả không dấu** |
-| Model call thêm | có (review nền) | có (subagent review) | 0 | **0** |
+| Model call thêm | có (review nền) | có (subagent review) | 0 | **chỉ review nền (tắt được)** |
 | Nhìn thấy nó làm việc | khó | workbench/PWA | biên nhận cuối lượt | **candidate hiện trong runtime context + leo thang nhắc + `/evolve status` + log** |
 | Undo | có | ledger SHA-256 | ledger | **ledger JSONL + backup, `/evolve undo <id>`** |
 | dsh hỗ trợ | bản mới chỉ 0.3.0-rc.2 | <0.3.0 | >=0.2.0-rc.1 | **>=0.2.0-rc.1, feature-detect API** |
 
 ## Cách hoạt động
 
-1. **Bắt tín hiệu** từ `session/event` (regex + hình dạng lượt, 0 model call):
+**0. Agent tự học chủ động (chính, kiểu Hermes/OpenMinis).** Guide tĩnh trong
+system prompt dạy agent: thấy **kỹ thuật mới**, **bài khó gỡ được sau ngõ cụt**,
+**workaround**, **quy trình nhiều bước dùng lại được**, bị **anh sửa**, hay
+**workflow sắp lặp lại** thì tự gọi `evolve_skill_manage`/`evolve_lesson`
+**ngay trong lượt đó, trước câu trả lời cuối**, không hỏi phép, không chờ
+candidate; lưu xong báo một dòng ngắn. Skill viết bằng ngôn ngữ của anh,
+patch skill cũ trước khi tạo mới, không lưu secret/fact dùng một lần.
+
+**0b. Review nền (vòng Hermes).** Mỗi `review.everyTurns` lượt thực chất
+(mặc định 5 lượt, tổng ≥3 tool call), plugin fork một subagent review qua
+`ctx.subagents.startActivation` (provider `spawn`, API thật trong source host):
+nó đọc digest hội thoại gần đây + danh sách skill/lesson/candidate rồi **tự
+quyết** lưu/patch/dismiss/không lưu, kết quả vào ledger + `/evolve status`.
+Đây là phần duy nhất tốn thêm model call — tắt bằng `review.mode: foreground`.
+Host không có subagents service/provider hoặc chưa bắt được parent agent thì
+tự hạ xuống foreground-only và `/evolve status` nói rõ lý do. Ép chạy ngay:
+`/evolve review bg`.
+
+1. **Bắt tín hiệu (lưới an toàn)** từ `session/event` (regex + hình dạng lượt, 0 model call):
    - anh sửa nó ("sai rồi", "đừng…", "không phải", "that's wrong", "don't…")
    - yêu cầu ghi nhớ ("nhớ là", "từ nay", "remember that", "from now on")
    - sở thích ("anh thích", "luôn dùng", "I prefer", "always use")
@@ -73,6 +94,8 @@ kết thúc lượt, rồi `/evolve pending` — phải thấy candidate.
 /evolve pending           candidate đang chờ
 /evolve list              danh sách skill (🧬 = tự tiến hóa, ✋ = viết tay)
 /evolve review            ép quét lượt hiện tại thành candidate
+/evolve review bg         ép chạy background review ngay
+/evolve study <chủ đề>    bảo agent nghiên cứu chủ đề/link rồi lưu thành skill
 /evolve approve <name>    duyệt skill staged (khi mode=draft)
 /evolve undo [ledgerId]   hoàn tác (không tham số = xem ledger gần nhất)
 /evolve curator           chạy curator ngay
@@ -95,15 +118,23 @@ Trong `cordis.patch.yml` của profile (mọi trường đều tùy chọn):
 | `escalateAfterTurns` | `3` | Candidate chờ quá số lượt này thì nhắc mạnh |
 | `staleDays` / `archiveDays` | `30` / `90` | Mốc curator |
 | `curatorIntervalMinutes` | `60` | Chu kỳ curator nền |
+| `review.mode` | `both` | `foreground` chỉ agent tự lưu trong lượt (0 call thêm) · `background` chỉ review nền · `both` cả hai |
+| `review.everyTurns` | `5` | Số lượt thực chất giữa hai lần review nền |
+| `review.minToolCalls` | `3` | Tổng tool call tối thiểu trong cửa sổ đó |
+| `review.timeoutMinutes` | `10` | Timeout một lần review nền |
+| `review.provider` | `spawn` | Provider của `ctx.subagents` |
 
 Dữ liệu ở `$DSH_HOME/self-evolve/` (candidates, lessons, ledger, backups,
 archive, staging, state). Skill ở `$DSH_HOME/skills/<name>/SKILL.md`.
 
 ## Giới hạn thật lòng
 
-- Không có vòng eval/benchmark: chất lượng skill phụ thuộc model chính có
-  chịu xử lý candidate và viết tốt hay không. Plugin ép *nhìn thấy* và nhắc
-  leo thang, nhưng không ép được model.
+- Không có vòng eval/benchmark: chất lượng skill phụ thuộc model có chịu
+  tự lưu và viết tốt hay không. Guide + mô tả tool + review nền ép *nhìn
+  thấy* và nhắc, nhưng không ép được model.
+- Review nền tốn thêm model call (một subagent mỗi `everyTurns` lượt thực
+  chất) và child không bị giới hạn tool bằng code (host spec không có
+  allowlist) — chỉ giới hạn bằng prompt + cổng provenance/vệ sinh của tool.
 - Regex bắt tín hiệu có thể hụt cách diễn đạt lạ; bù lại `/evolve review`
   ép quét tay được, và model tự ghi lesson/skill bất cứ lúc nào qua tool.
 - Chưa có UI Settings/client — trạng thái xem qua `/evolve status` và log.
@@ -114,8 +145,9 @@ archive, staging, state). Skill ở `$DSH_HOME/skills/<name>/SKILL.md`.
 ## Phát triển
 
 ```sh
-npm test   # node --test, 19 test: signals VN/EN, dedup, provenance,
-           # ledger undo, curator, mock-ctx smoke
+npm test   # node --test, 26 test: signals VN/EN, dedup, provenance,
+           # ledger undo, curator, guide chủ động, background review
+           # scheduling/throttle/timeout/degrade, study, mock-ctx smoke
 ```
 
 MIT © 6zev

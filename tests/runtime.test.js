@@ -39,7 +39,7 @@ test('smoke: apply() registers tools, command, guide, digest; event flow queues 
   assert.deepEqual([...tools.keys()].sort(), ['evolve_candidates', 'evolve_lesson', 'evolve_skill_manage']);
   assert.ok(commands.has('evolve'));
   assert.equal(sections[0].name, 'dsh-self-evolve:guide');
-  assert.match(sections[0].text, /process them/);
+  assert.match(sections[0].text, /NEW TECHNIQUE/);
   assert.equal(contexts[0].name, 'dsh-self-evolve:digest');
 
   // Vietnamese correction turn -> candidate queued + visible in digest.

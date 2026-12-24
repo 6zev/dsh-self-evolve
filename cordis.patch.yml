@@ -4,3 +4,7 @@
       config:
         enabled: true
         mode: apply
+        review:
+          mode: both        # foreground | background | both
+          everyTurns: 5     # substantive turns between background reviews
+          minToolCalls: 3   # total tool calls in that window to be worth it
