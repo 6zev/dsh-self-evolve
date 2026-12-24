@@ -1,230 +1,245 @@
-# dsh-self-evolve — Tự tiến hóa cho DeepSeek Harness
+# dsh-self-evolve — Self-learning for DeepSeek Harness
 
-Plugin tự tiến hóa kiểu Hermes/OpenMinis cho dsh: **agent tự nhận ra kỹ thuật
-mới/khó/workaround và tự lưu thành skill, ghi nhớ lỗi/bài học qua các phiên**
-— không chờ ai nhắc. Mặc định **bật + tự ghi thẳng** (không staging chờ duyệt,
-không ngưỡng tích lũy im lặng).
+A Hermes/OpenMinis-style self-evolution plugin for dsh: **the agent notices
+new techniques, hard-won fixes, and workarounds itself and saves them as
+skills, and remembers errors/lessons across sessions** — without being
+asked. Defaults: **ON + auto-apply** (no staging queue waiting for approval,
+no silent accumulation threshold).
 
-*English summary: Hermes/OpenMinis-style self-learning for DeepSeek Harness.
-The agent proactively saves new techniques/hard-won fixes as ordinary
-SKILL.md skills and lessons in the same turn; a background subagent review
-(Hermes loop) periodically re-reads recent conversation and decides itself
-what to save/patch; a deterministic candidate queue (Vietnamese + English,
-zero extra model calls) is the safety net. Ledger + undo, curator,
-/evolve study. Defaults ON and auto-apply.*
-
-## Vì sao không dùng plugin có sẵn?
+## Why not an existing plugin?
 
 | | lmzhen/dsh-evolution | veritaswiki/dsh-evolution | xiex16070/dsh-learn | **dsh-self-evolve** |
 |---|---|---|---|---|
-| Mặc định | review nền, ngưỡng cadence 10, model có thể im lặng bỏ qua | `enabled: false`, draft chờ duyệt | bật, ghi thẳng | **bật, ghi thẳng** |
-| Tín hiệu tiếng Việt | không rõ | briefing tiếng Trung | regex Trung/Anh | **có, cả không dấu** |
-| Model call thêm | có (review nền) | có (subagent review) | 0 | **chỉ review nền (tắt được)** |
-| Nhìn thấy nó làm việc | khó | workbench/PWA | biên nhận cuối lượt | **candidate hiện trong runtime context + leo thang nhắc + `/evolve status` + log** |
-| Undo | có | ledger SHA-256 | ledger | **ledger JSONL + backup, `/evolve undo <id>`** |
-| dsh hỗ trợ | bản mới chỉ 0.3.0-rc.2 | <0.3.0 | >=0.2.0-rc.1 | **>=0.2.0-rc.1, feature-detect API** |
+| Defaults | background review, cadence threshold 10, model may silently skip | `enabled: false`, draft pending approval | on, auto-apply | **on, auto-apply** |
+| Vietnamese signals | unclear | Chinese briefing | Chinese/English regex | **yes, incl. no-diacritics** |
+| Extra model calls | yes (background review) | yes (subagent review) | 0 | **background review only (can disable)** |
+| Visibility | hard | workbench/PWA | end-of-turn receipt | **candidates in runtime context + escalating reminders + `/evolve status` + log** |
+| Undo | yes | SHA-256 ledger | ledger | **JSONL ledger + backups, `/evolve undo <id>`** |
+| dsh support | newest build only 0.3.0-rc.2 | <0.3.0 | >=0.2.0-rc.1 | **>=0.2.0-rc.1, API feature-detected** |
 
-## Cách hoạt động
+## How it works
 
-**0. Agent tự học chủ động (chính, kiểu Hermes/OpenMinis).** Guide tĩnh trong
-system prompt dạy agent: thấy **kỹ thuật mới**, **bài khó gỡ được sau ngõ cụt**,
-**workaround**, **quy trình nhiều bước dùng lại được**, bị **anh sửa**, hay
-**workflow sắp lặp lại** thì tự gọi `evolve_skill_manage`/`evolve_lesson`
-**ngay trong lượt đó, trước câu trả lời cuối**, không hỏi phép, không chờ
-candidate; lưu xong báo một dòng ngắn. Skill viết bằng ngôn ngữ của anh,
-patch skill cũ trước khi tạo mới, không lưu secret/fact dùng một lần.
+**0. Proactive self-learning (primary, Hermes/OpenMinis style).** A static
+guide in the system prompt teaches the agent: on a **new technique**, a
+**hard problem solved after dead ends**, a **workaround**, a **reusable
+multi-step procedure**, a **user correction**, or a **workflow about to
+recur**, call `evolve_skill_manage`/`evolve_lesson` **in that same turn,
+before the final answer** — no asking permission, no waiting for a
+candidate; then report it in one short line. Skills are written in the
+user's language, existing skills are patched before new ones are created,
+and secrets/one-off facts are never saved.
 
-**0b. Agent tự quyết định lúc review (0.3.1).** Ngoài nhịp cố định, agent
-tự gọi tool **`evolve_reflect`** bất cứ lúc nào *nó* thấy đáng: xong việc
-khó/nhiều bước, vừa sửa sai rồi gỡ được, thấy pattern lặp qua các lượt, sắp
-bị nén context, cuối phiên dài. Bắt buộc kèm `reason` (lý do của chính
-agent, ghi vào ledger với `trigger=agent`), chọn `scope`
-memory/skill/combined + `focus` tùy chọn. Có kênh nền thì review chạy ngay;
-không có thì tool trả checklist tự rà soát để agent làm foreground trong
-lượt. Cooldown 60s (`review.reflectCooldownSeconds`) chống gọi máy móc mỗi
-lượt, review con không tự kích hoạt review nữa (chống vòng lặp), tắt hẳn
-bằng `review.agentInitiated: false`. Thêm **checkpoint tự đánh giá**: lượt
-nặng (≥8 tool call, `review.checkpointToolCalls`, 0 = tắt) hoặc tool fail
-rồi gỡ được thì digest hiện một dòng hỏi *save / reflect / skip* đúng một
-lần — plugin chỉ đưa khoảnh khắc ra, quyết định là của agent, bỏ qua là
-dismiss. `/evolve status` hiện lần agent tự reflect gần nhất + lý do.
+**0b. The agent decides when to review (0.3.1).** Beyond the fixed cadence,
+the agent calls **`evolve_reflect`** whenever *it* judges the moment right:
+after a hard/multi-step task, a correction+fix cycle, noticing a pattern
+across turns, before context compaction, at the end of a long session. A
+`reason` (the agent's own justification, recorded in the ledger with
+`trigger=agent`) is required; `scope` is memory/skill/combined with an
+optional `focus`. With a background channel the review starts immediately;
+without one the tool returns a self-review checklist for foreground work in
+the same turn. A 60s cooldown (`review.reflectCooldownSeconds`) prevents
+mechanical every-turn calls, the review child cannot trigger another
+review (loop prevention), and `review.agentInitiated: false` disables it
+entirely. A **self-assessment checkpoint** also surfaces once after a heavy
+turn (≥8 tool calls, `review.checkpointToolCalls`, 0 = off) or a recovered
+tool failure — a one-line *save / reflect / skip* prompt. The plugin only
+surfaces the moment; the decision (including skipping) is the agent's.
+`/evolve status` shows the last agent-initiated reflect and its reason.
 
-**0c. Review nền theo nhịp (vòng Hermes) — lưới an toàn, không phải cổng.**
-Nhịp tách đôi như Hermes (`agent/review_signals.py`): review *memory* đếm
-lượt user (`review.memoryEveryTurns`, mặc định 5; Hermes 10), review
-*skill* đếm lượt gọi tool (`review.skillEveryToolCalls`, mặc định 10 như
-Hermes); hai bộ đếm reset độc lập, agent tự lưu foreground hay tự reflect
-cũng reset bộ đếm tương ứng. Nhịp này chỉ là **sàn** bắt những gì agent bỏ
-sót — guide dặn rõ không bao giờ chờ bộ đếm khi đã thấy thứ đáng giữ. Đến
-hạn, plugin fork một subagent review qua `ctx.subagents.startActivation`
-(provider `spawn`, API thật trong source host): nó đọc digest hội thoại gần
-đây + danh sách skill/lesson/candidate rồi **tự quyết**
-lưu/patch/dismiss/không lưu, kết quả vào ledger + `/evolve status`. Đây là
-phần duy nhất tốn thêm model call — tắt bằng `review.mode: foreground`
-(agent tự reflect lúc đó nhận checklist foreground, 0 call thêm). Host
-không có subagents service/provider hoặc chưa bắt được parent agent thì tự
-hạ xuống foreground-only và `/evolve status` nói rõ lý do. Ép chạy ngay:
-`/evolve review bg`.
+**0c. Cadence background review (the Hermes loop) — a safety net, not a
+gate.** Split cadence like Hermes (`agent/review_signals.py`): memory
+review counts user turns (`review.memoryEveryTurns`, default 5; Hermes
+10), skill review counts tool iterations (`review.skillEveryToolCalls`,
+default 10, as in Hermes); the counters reset independently, and a
+foreground save or agent-initiated reflect resets the matching counter.
+The cadence is only a **floor** catching what the agent missed — the guide
+states plainly: never wait for the counters when you already see something
+worth keeping. When due, the plugin forks a review subagent via
+`ctx.subagents.startActivation` (provider `spawn`, a real host API): it
+reads a digest of recent conversation plus the skill/lesson/candidate
+lists and **decides itself** what to save/patch/dismiss/skip; results land
+in the ledger and `/evolve status`. This is the only part that costs extra
+model calls — disable with `review.mode: foreground` (agent-initiated
+reflect then returns a foreground checklist, 0 extra calls). If the host
+lacks the subagents service/provider, or no parent agent has been captured
+yet, it degrades to foreground-only and `/evolve status` says why. Force a
+run now: `/evolve review bg`.
 
-Ba lớp quyết định, theo thứ tự: **(1) agent tự quyết bất cứ lúc nào**
-(lưu ngay / `evolve_reflect` / bỏ qua kèm lý do) → **(2) nhịp review nền
-5/10** làm lưới an toàn → **(3) hàng candidate** bắt tín hiệu deterministic.
+Three decision layers, in order: **(1) the agent decides anytime** (save
+immediately / `evolve_reflect` / skip with a reason) → **(2) the 5/10
+background-review cadence** as a safety net → **(3) the candidate queue**
+catching deterministic signals.
 
-1. **Bắt tín hiệu (lưới an toàn)** từ `session/event` (regex + hình dạng lượt, 0 model call):
-   - anh sửa nó ("sai rồi", "đừng…", "không phải", "that's wrong", "don't…")
-   - yêu cầu ghi nhớ ("nhớ là", "từ nay", "remember that", "from now on")
-   - sở thích ("anh thích", "luôn dùng", "I prefer", "always use")
-   - tool fail rồi gỡ được trong cùng lượt
-   - lượt phức tạp thành công (≥5 tool call, chỉnh được)
-   - cùng một chuỗi tool lặp lại ≥3 lần
-2. Tín hiệu thành **candidate** lưu ở `$DSH_HOME/self-evolve/candidates.json`,
-   hiện trong runtime context của phiên. Candidate để quá 3 lượt chưa xử lý
-   sẽ bị nhắc mạnh hơn (⚠) — không im lặng biến mất.
-3. **Model chính** xử lý bằng tool:
-   - `evolve_skill_manage` — create/patch/view/list/archive skill.
-     Skill là `SKILL.md` thường ở `$DSH_HOME/skills/<name>/` (đúng chỗ host
-     quét, một cấp), dạng When to Use / Procedure / Pitfalls / Verification.
-     Gần trùng thì gộp vào skill cũ. Chỉ sửa được skill do plugin tạo
-     (provenance `metadata.createdBy`); skill viết tay không bao giờ bị đụng.
-   - `evolve_lesson` — ghi error/lesson/rule/preference. Trùng thì củng cố
-     (đếm lần) thay vì nhân bản. Ngân sách ký tự tách hai kho như Hermes
-     (preference = kho user, còn lại = kho memory; Hermes 1375/2200, ở đây
-     mặc định 3000/8000 vì digest chỉ inject phần xếp hạng cao): đầy ngân
-     sách thì từ chối **kèm danh sách hiện tại** để model tự
-     `consolidate`/`replace` thay vì âm thầm đuổi lesson cũ. Có thêm
-     `search`/`usage`.
-   - `evolve_candidates` — xem/bỏ qua candidate kèm lý do.
-   - `evolve_reflect` — agent tự quyết định review ngay (kèm lý do của nó),
-     không chờ nhịp 5/10; xem mục 0b.
-4. **Lesson được inject lại** vào các phiên sau qua runtime context (có trần
-   ký tự), nên lỗi cũ không lặp lại.
-5. **Support file kiểu Hermes**: skill có thể kèm `references/` (chiều sâu
-   theo chủ đề), `templates/`, `scripts/`, `assets/` qua
-   `evolve_skill_manage write_file/remove_file` (host discovery chỉ đọc
-   `SKILL.md` một cấp nên file phụ không phá discovery — đã verify
-   `skill-filesystem/discover.ts`). **Read-before-write bị ép bằng code**:
-   patch skill/ghi đè support file phải `view` đúng mục đó trước, khóa
-   theo hash nội dung. Tên skill kiểu artifact phiên (`fix-pr-123-today`)
-   bị từ chối; lint cảnh báo description dài/marketing/thiếu section.
-   `pin/unpin` miễn curator, `search` tìm skill theo từ khóa.
-6. Mọi ghi đều vào **ledger** (`ledger.jsonl`) kèm backup nội dung;
-   `/evolve undo <ledgerId>` hoàn tác từng mục. Archive là di chuyển thư mục,
-   không bao giờ xóa. **Curator** đánh dấu stale/archive skill cũ không dùng
-   (skill dùng ≥3 lần chỉ stale, skill ghim `pinned` được miễn, stale mà
-   dùng lại thì hồi active). `/evolve curator consolidate` chạy vòng LLM
-   gộp skill hẹp thành umbrella như curator của Hermes (opt-in bằng
-   `curatorConsolidate: true`, mặc định tắt như Hermes).
-7. Vệ sinh nội dung: từ chối ghi thứ trông giống credential (API key, token,
-   private key…), trần kích thước skill/lesson, evidence được scrub secret.
+1. **Signal detection (safety net)** from `session/event` (regex + turn
+   shape, 0 model calls):
+   - user corrections ("sai rồi", "đừng…", "không phải", "that's wrong", "don't…")
+   - remember requests ("nhớ là", "từ nay", "remember that", "from now on")
+   - preferences ("anh thích", "luôn dùng", "I prefer", "always use")
+   - a tool failed and was recovered within the same turn
+   - a successful complex turn (≥5 tool calls, configurable)
+   - the same tool sequence repeated ≥3 times
+2. Signals become **candidates** stored in
+   `$DSH_HOME/self-evolve/candidates.json`, surfaced in the session's
+   runtime context. A candidate left unprocessed for more than 3 turns is
+   escalated (⚠) — it never silently disappears.
+3. **The main model** processes them via tools:
+   - `evolve_skill_manage` — create/patch/view/list/archive skills. A
+     skill is a plain `SKILL.md` at `$DSH_HOME/skills/<name>/` (exactly
+     where the host scans, one level deep), shaped as When to Use /
+     Procedure / Pitfalls / Verification. Near-duplicates fold into the
+     existing skill. Only plugin-created skills can be modified
+     (provenance `metadata.createdBy`); hand-written skills are never
+     touched.
+   - `evolve_lesson` — record error/lesson/rule/preference. Duplicates
+     reinforce (counted) instead of piling up. Character budgets are split
+     into two stores as in Hermes (preference = user store, the rest =
+     memory store; Hermes 1375/2200, here 3000/8000 by default because the
+     digest only injects the top-ranked subset): a full budget refuses
+     **with the current entries listed** so the model can
+     `consolidate`/`replace` instead of old lessons being silently evicted.
+     Also `search`/`usage`.
+   - `evolve_candidates` — list/dismiss candidates with a reason.
+   - `evolve_reflect` — the agent's own decision to review now (with its
+     reason), not waiting for the 5/10 cadence; see 0b.
+4. **Lessons are injected back** into later sessions via runtime context
+   (character-capped), so old errors do not repeat.
+5. **Hermes-style support files**: a skill may carry `references/` (topical
+   depth), `templates/`, `scripts/`, `assets/` via
+   `evolve_skill_manage write_file/remove_file` (host discovery reads only
+   `SKILL.md` one level deep, so support files cannot break discovery —
+   verified against `skill-filesystem/discover.ts`). **Read-before-write is
+   enforced in code**: patching a skill or overwriting a support file
+   requires viewing that exact item first, locked to its content hash.
+   Session-artifact skill names (`fix-pr-123-today`) are rejected; lint
+   warns on long/marketing descriptions and missing sections. `pin/unpin`
+   exempts from the curator; `search` finds skills by keyword.
+6. Every write goes to the **ledger** (`ledger.jsonl`) with a content
+   backup; `/evolve undo <ledgerId>` reverts individual entries. Archiving
+   moves the directory, never deletes. The **curator** marks stale/archives
+   unused skills (used ≥3 times → stale only, `pinned` exempt, a stale
+   skill used again revives to active). `/evolve curator consolidate` runs
+   the LLM umbrella-merge pass like Hermes' curator (opt-in via
+   `curatorConsolidate: true`, off by default as in Hermes).
+7. Content hygiene: anything resembling a credential (API key, token,
+   private key…) is refused, skill/lesson size caps apply, and evidence is
+   secret-scrubbed.
 
-## Cài đặt
+## Install
 
-Từ thư mục local (chưa publish):
+From GitHub:
 
 ```sh
-dsh plugin --profile web add ~/workspace/dsh-self-evolve
+dsh plugin --profile web add github:6zev/dsh-self-evolve
 ```
 
-Sau khi publish GitHub/npm (chưa làm): `dsh plugin --profile web add github:6zev/dsh-self-evolve`.
+Or from a local checkout: `dsh plugin --profile web add ~/workspace/dsh-self-evolve`.
 
-Restart dsh, mở phiên mới, gõ `/evolve status` để kiểm tra. Test nhanh:
-sửa nó một câu tiếng Việt rõ ràng ("Sai rồi, đừng làm vậy nữa, nhớ là…"),
-kết thúc lượt, rồi `/evolve pending` — phải thấy candidate.
+Restart dsh, open a new session, run `/evolve status` to verify. Quick
+test: correct the agent in plain words ("That's wrong, don't do that again,
+remember…"), end the turn, then `/evolve pending` — a candidate should be
+waiting. Vietnamese corrections work too, with or without diacritics.
 
-## Lệnh
+## Commands
 
 ```
-/evolve status            trạng thái, số skill/lesson/candidate
-/evolve pending           candidate đang chờ
-/evolve list              danh sách skill (🧬 = tự tiến hóa, ✋ = viết tay)
-/evolve review            ép quét lượt hiện tại thành candidate
-/evolve review bg         ép chạy background review ngay
-/evolve study <chủ đề>    bảo agent nghiên cứu chủ đề/link rồi lưu thành skill
-/evolve approve <name>    duyệt skill staged (khi mode=draft)
-/evolve undo [ledgerId]   hoàn tác (không tham số = xem ledger gần nhất)
-/evolve curator [consolidate]  curator ngay (+ vòng gộp umbrella LLM)
-/evolve on|off            bật/tắt (lưu bền qua restart)
+/evolve status            state, skill/lesson/candidate counts
+/evolve pending           pending candidates
+/evolve list              skill list (🧬 = self-evolved, ✋ = hand-written)
+/evolve review            force-scan the current turn into candidates
+/evolve review bg         force a background review now
+/evolve study <topic>     have the agent research a topic/link and save it as a skill
+/evolve approve <name>    approve a staged skill (mode=draft)
+/evolve undo [ledgerId]   revert (no argument = show recent ledger)
+/evolve curator [consolidate]  run curator now (+ LLM umbrella merge pass)
+/evolve on|off            enable/disable (persisted across restarts)
 ```
 
-## Cấu hình
+## Configuration
 
-Trong `cordis.patch.yml` của profile (mọi trường đều tùy chọn):
+In the profile's `cordis.patch.yml` (every field optional):
 
-| Key | Mặc định | Ý nghĩa |
+| Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Bật/tắt tổng |
-| `mode` | `apply` | `apply` ghi thẳng · `draft` staging chờ `/evolve approve` · `off` tắt |
-| `minToolCalls` | `5` | Ngưỡng lượt phức tạp |
-| `repeatThreshold` | `3` | Số lần lặp workflow mới thành candidate |
-| `maxCandidates` | `50` | Trần hàng chờ candidate |
-| `maxLessons` | `200` | Trần lesson active |
-| `digestMaxChars` | `2400` | Trần ký tự digest inject mỗi lượt |
-| `escalateAfterTurns` | `3` | Candidate chờ quá số lượt này thì nhắc mạnh |
-| `staleDays` / `archiveDays` | `30` / `90` | Mốc curator |
-| `curatorIntervalMinutes` | `60` | Chu kỳ curator nền |
-| `review.mode` | `both` | `foreground` chỉ agent tự lưu trong lượt (0 call thêm) · `background` chỉ review nền · `both` cả hai |
-| `review.memoryEveryTurns` | `5` | Lượt user giữa hai lần review memory (Hermes: 10) |
-| `review.skillEveryToolCalls` | `10` | Lượt gọi tool giữa hai lần review skill (Hermes: 10) |
-| `review.everyTurns` / `review.minToolCalls` | `5` / `3` | Key cũ 0.2.0, vẫn đọc được (`everyTurns` → `memoryEveryTurns`) |
-| `review.agentInitiated` | `true` | Cho agent tự gọi `evolve_reflect` bất cứ lúc nào nó quyết định |
-| `review.reflectCooldownSeconds` | `60` | Cooldown giữa hai lần agent tự reflect (chống gọi máy móc) |
-| `review.checkpointToolCalls` | `8` | Lượt ≥ số tool call này (hoặc fail rồi gỡ được) thì hiện checkpoint save/reflect/skip một lần; `0` = tắt |
-| `memoryCharLimit` / `userCharLimit` | `8000` / `3000` | Ngân sách ký tự kho lesson (Hermes: 2200/1375) |
-| `curatorConsolidate` | `false` | Bật vòng LLM gộp umbrella mỗi lần curator chạy |
-| `review.timeoutMinutes` | `10` | Timeout một lần review nền |
-| `review.provider` | `spawn` | Provider của `ctx.subagents` |
+| `enabled` | `true` | Master switch |
+| `mode` | `apply` | `apply` writes directly · `draft` stages for `/evolve approve` · `off` disables |
+| `minToolCalls` | `5` | Complex-turn threshold |
+| `repeatThreshold` | `3` | Workflow repeats before a candidate |
+| `maxCandidates` | `50` | Candidate queue cap |
+| `maxLessons` | `200` | Active lesson cap |
+| `digestMaxChars` | `2400` | Injected digest character cap per turn |
+| `escalateAfterTurns` | `3` | Turns before a pending candidate escalates |
+| `staleDays` / `archiveDays` | `30` / `90` | Curator thresholds |
+| `curatorIntervalMinutes` | `60` | Background curator period |
+| `review.mode` | `both` | `foreground` agent saves in-turn only (0 extra calls) · `background` background review only · `both` |
+| `review.memoryEveryTurns` | `5` | User turns between memory reviews (Hermes: 10) |
+| `review.skillEveryToolCalls` | `10` | Tool iterations between skill reviews (Hermes: 10) |
+| `review.everyTurns` / `review.minToolCalls` | `5` / `3` | Legacy 0.2.0 keys, still read (`everyTurns` → `memoryEveryTurns`) |
+| `review.agentInitiated` | `true` | Let the agent call `evolve_reflect` whenever it decides |
+| `review.reflectCooldownSeconds` | `60` | Cooldown between agent-initiated reflects (anti-mechanical) |
+| `review.checkpointToolCalls` | `8` | Turns with ≥ this many tool calls (or a recovered failure) surface a save/reflect/skip checkpoint once; `0` = off |
+| `memoryCharLimit` / `userCharLimit` | `8000` / `3000` | Lesson-store character budgets (Hermes: 2200/1375) |
+| `curatorConsolidate` | `false` | Run the LLM umbrella-merge pass on each curator run |
+| `review.timeoutMinutes` | `10` | Timeout for one background review |
+| `review.provider` | `spawn` | `ctx.subagents` provider |
 
-Dữ liệu ở `$DSH_HOME/self-evolve/` (candidates, lessons, ledger, backups,
-archive, staging, state). Skill ở `$DSH_HOME/skills/<name>/SKILL.md`.
+Data lives in `$DSH_HOME/self-evolve/` (candidates, lessons, ledger,
+backups, archive, staging, state). Skills live in
+`$DSH_HOME/skills/<name>/SKILL.md`.
 
-## Lấy gì từ Hermes Agent (0.3.0)
+## What was taken from Hermes Agent (0.3.0)
 
-Đọc source [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)
-(commit `6640608`, 24/12/2026, MIT — xem `LICENSE` của Hermes; phần ở đây
-là diễn đạt lại cơ chế, không chép nguyên văn prompt dài):
+Read from the [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)
+source (commit `6640608`, 2026-12-24, MIT — see Hermes' `LICENSE`; what is
+here re-expresses the mechanisms, it does not copy long prompts verbatim):
 
-- `agent/background_review.py` — prompt review tách memory/skill/combined,
-  routing một-fact-một-kho, grounding, danh sách *do-not-capture*,
-  thứ tự ưu tiên patch skill đang dùng → umbrella → support file → tạo mới,
-  "Nothing to save" không phải mặc định.
-- `agent/review_signals.py` — nhịp review tách đôi + reset khi tự lưu.
-- `tools/skill_manager_tool.py` — support file
-  `references/templates/scripts/assets`, read-before-write ép bằng code,
-  trần tên/description, kỷ luật tên class-level.
-- `tools/memory_tool.py` + `memory_tool_store.py` — kho bounded hai target,
-  đầy thì từ chối kèm inventory để model consolidate.
-- `agent/curator.py` — pinned miễn trừ, stale hồi active, vòng gộp
-  umbrella là opt-in.
-- `agent/learn_prompt.py` — chuẩn authoring cho `/evolve study`
-  (description ~60 ký tự đầu phải route được, nguồn lớn thì SKILL.md mỏng
-  + `references/`).
+- `agent/background_review.py` — memory/skill/combined review prompts,
+  one-fact-one-home routing, grounding, the *do-not-capture* list,
+  patch-in-play-skill → umbrella → support file → create-new preference
+  order, "Nothing to save" is not the default.
+- `agent/review_signals.py` — split review cadence + reset on self-save.
+- `tools/skill_manager_tool.py` — `references/templates/scripts/assets`
+  support files, code-enforced read-before-write, name/description caps,
+  class-level naming discipline.
+- `tools/memory_tool.py` + `memory_tool_store.py` — bounded two-target
+  store; full budget refuses with an inventory for model consolidation.
+- `agent/curator.py` — pinned exemption, stale revival, opt-in umbrella
+  merge pass.
+- `agent/learn_prompt.py` — authoring standard for `/evolve study`
+  (description's first ~60 chars must route on their own; large sources get
+  a thin SKILL.md + `references/`).
 
-Không lấy: ngưỡng stale/archive 14/30 ngày của Hermes (giữ 30/90, đỡ mất
-skill khi anh ít dùng dsh), ngân sách memory 2200/1375 mặc định (digest
-của mình chỉ inject subset nên để rộng hơn, chỉnh được về đúng số Hermes),
-và việc Hermes cho review sửa cả skill viết tay — ở đây vẫn cấm đụng skill
-viết tay. Migration từ 0.2.0: không cần làm gì, config cũ vẫn đọc được,
-dữ liệu giữ nguyên; chỉ lưu ý patch skill giờ cần `view` trước.
+Not taken: Hermes' 14/30-day stale/archive thresholds (kept 30/90 so skills
+survive infrequent dsh use), the 2200/1375 default memory budgets (our
+digest injects only a subset, so defaults are roomier; configurable back to
+Hermes' numbers), and Hermes letting review edit hand-written skills —
+here hand-written skills are still never touched. Migration from 0.2.0:
+none needed; old config still reads, data is preserved; note that patching
+a skill now requires `view` first.
 
-## Giới hạn thật lòng
+## Honest limitations
 
-- Không có vòng eval/benchmark: chất lượng skill phụ thuộc model có chịu
-  tự lưu và viết tốt hay không. Guide + mô tả tool + review nền ép *nhìn
-  thấy* và nhắc, nhưng không ép được model.
-- Review nền tốn thêm model call (một subagent mỗi khi đến hạn memory/skill) và child không bị giới hạn tool bằng code (host spec không có
-  allowlist) — chỉ giới hạn bằng prompt + cổng provenance/vệ sinh của tool.
-- Regex bắt tín hiệu có thể hụt cách diễn đạt lạ; bù lại `/evolve review`
-  ép quét tay được, và model tự ghi lesson/skill bất cứ lúc nào qua tool.
-- Chưa có UI Settings/client — trạng thái xem qua `/evolve status` và log.
-- Chưa verify trên dsh thật của anh (mới smoke-test bằng mock ctx);
-  host API đều feature-detect nên thiếu API nào thì tính năng đó tắt êm,
-  không crash host.
+- No eval/benchmark loop: skill quality depends on whether the model
+  actually saves and writes well. The guide, tool descriptions, and
+  background review make learning visible and prompted, but cannot force
+  the model.
+- Background review costs extra model calls (one subagent per due
+  memory/skill review) and the child is not tool-restricted in code (the
+  host spec has no allowlist) — it is bounded by prompt plus the tools'
+  provenance/hygiene gates.
+- Regex signal detection can miss unusual phrasing; `/evolve review`
+  force-scans manually, and the model can record a lesson/skill anytime
+  via the tools.
+- No Settings UI/client yet — state is visible via `/evolve status` and
+  the log.
+- Not yet verified on a real dsh install (smoke-tested with a mock ctx);
+  host APIs are feature-detected, so a missing API disables that feature
+  quietly instead of crashing the host.
 
-## Phát triển
+## Development
 
 ```sh
-npm test   # node --test, 46 test: signals VN/EN, dedup, provenance,
-           # ledger undo, curator, guide chủ động, background review
+npm test   # node --test, 46 tests: VN/EN signals, dedup, provenance,
+           # ledger undo, curator, proactive guide, background review
            # scheduling/throttle/timeout/degrade, study, mock-ctx smoke,
            # agent-initiated reflect (cooldown/loop/fallback), checkpoint
 ```

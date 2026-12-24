@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Self-Evolve",
-    "description": "Auto-creates skills and remembers errors/lessons across sessions. On by default, zero extra model calls."
+    "description": "Agent proactively saves skills/lessons and decides itself when to reflect; cadence background review and candidate queue as safety nets. On by default."
   }
 }

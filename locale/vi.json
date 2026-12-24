@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Tự tiến hóa (Self-Evolve)",
-    "description": "Tự tạo skill, ghi nhớ lỗi và bài học qua các phiên. Mặc định bật, không tốn thêm model call."
-  }
-}
