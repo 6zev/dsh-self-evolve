@@ -5,6 +5,6 @@
         enabled: true
         mode: apply
         review:
-          mode: both        # foreground | background | both
-          everyTurns: 5     # substantive turns between background reviews
-          minToolCalls: 3   # total tool calls in that window to be worth it
+          mode: both            # foreground | background | both
+          memoryEveryTurns: 5   # user turns between memory reviews (Hermes: 10)
+          skillEveryToolCalls: 10 # tool iterations between skill reviews (Hermes: 10)

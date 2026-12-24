@@ -117,7 +117,7 @@ test('review/study prompt builders carry triggers + tool restriction', () => {
   const rp = buildReviewPrompt({ transcript: 'user: hi', skills: [], lessons: [], candidates: [] });
   assert.match(rp, /decide YOURSELF/);
   assert.match(rp, /ONLY these tools/);
-  assert.match(rp, /nothing is worth/);
+  assert.match(rp, /Nothing to save/);
   const sp = buildStudyPrompt('https://example.com/docs');
   assert.match(sp, /example\.com/);
   assert.match(sp, /evolve_skill_manage/);

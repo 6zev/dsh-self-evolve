@@ -34,8 +34,12 @@ system prompt dạy agent: thấy **kỹ thuật mới**, **bài khó gỡ đư�
 candidate; lưu xong báo một dòng ngắn. Skill viết bằng ngôn ngữ của anh,
 patch skill cũ trước khi tạo mới, không lưu secret/fact dùng một lần.
 
-**0b. Review nền (vòng Hermes).** Mỗi `review.everyTurns` lượt thực chất
-(mặc định 5 lượt, tổng ≥3 tool call), plugin fork một subagent review qua
+**0b. Review nền (vòng Hermes).** Nhịp tách đôi như Hermes
+(`agent/review_signals.py`): review *memory* đếm lượt user
+(`review.memoryEveryTurns`, mặc định 5; Hermes 10), review *skill* đếm
+lượt gọi tool (`review.skillEveryToolCalls`, mặc định 10 như Hermes);
+hai bộ đếm reset độc lập, và agent tự lưu foreground cũng reset bộ đếm
+tương ứng. Đến hạn, plugin fork một subagent review qua
 `ctx.subagents.startActivation` (provider `spawn`, API thật trong source host):
 nó đọc digest hội thoại gần đây + danh sách skill/lesson/candidate rồi **tự
 quyết** lưu/patch/dismiss/không lưu, kết quả vào ledger + `/evolve status`.
@@ -61,16 +65,32 @@ tự hạ xuống foreground-only và `/evolve status` nói rõ lý do. Ép ch�
      Gần trùng thì gộp vào skill cũ. Chỉ sửa được skill do plugin tạo
      (provenance `metadata.createdBy`); skill viết tay không bao giờ bị đụng.
    - `evolve_lesson` — ghi error/lesson/rule/preference. Trùng thì củng cố
-     (đếm lần) thay vì nhân bản. Có trần số lượng, đầy thì archive cái
-     ít được củng cố nhất (không xóa).
+     (đếm lần) thay vì nhân bản. Ngân sách ký tự tách hai kho như Hermes
+     (preference = kho user, còn lại = kho memory; Hermes 1375/2200, ở đây
+     mặc định 3000/8000 vì digest chỉ inject phần xếp hạng cao): đầy ngân
+     sách thì từ chối **kèm danh sách hiện tại** để model tự
+     `consolidate`/`replace` thay vì âm thầm đuổi lesson cũ. Có thêm
+     `search`/`usage`.
    - `evolve_candidates` — xem/bỏ qua candidate kèm lý do.
 4. **Lesson được inject lại** vào các phiên sau qua runtime context (có trần
    ký tự), nên lỗi cũ không lặp lại.
-5. Mọi ghi đều vào **ledger** (`ledger.jsonl`) kèm backup nội dung;
+5. **Support file kiểu Hermes**: skill có thể kèm `references/` (chiều sâu
+   theo chủ đề), `templates/`, `scripts/`, `assets/` qua
+   `evolve_skill_manage write_file/remove_file` (host discovery chỉ đọc
+   `SKILL.md` một cấp nên file phụ không phá discovery — đã verify
+   `skill-filesystem/discover.ts`). **Read-before-write bị ép bằng code**:
+   patch skill/ghi đè support file phải `view` đúng mục đó trước, khóa
+   theo hash nội dung. Tên skill kiểu artifact phiên (`fix-pr-123-today`)
+   bị từ chối; lint cảnh báo description dài/marketing/thiếu section.
+   `pin/unpin` miễn curator, `search` tìm skill theo từ khóa.
+6. Mọi ghi đều vào **ledger** (`ledger.jsonl`) kèm backup nội dung;
    `/evolve undo <ledgerId>` hoàn tác từng mục. Archive là di chuyển thư mục,
    không bao giờ xóa. **Curator** đánh dấu stale/archive skill cũ không dùng
-   (skill dùng ≥3 lần chỉ stale, skill ghim `pinned` được miễn).
-6. Vệ sinh nội dung: từ chối ghi thứ trông giống credential (API key, token,
+   (skill dùng ≥3 lần chỉ stale, skill ghim `pinned` được miễn, stale mà
+   dùng lại thì hồi active). `/evolve curator consolidate` chạy vòng LLM
+   gộp skill hẹp thành umbrella như curator của Hermes (opt-in bằng
+   `curatorConsolidate: true`, mặc định tắt như Hermes).
+7. Vệ sinh nội dung: từ chối ghi thứ trông giống credential (API key, token,
    private key…), trần kích thước skill/lesson, evidence được scrub secret.
 
 ## Cài đặt
@@ -98,7 +118,7 @@ kết thúc lượt, rồi `/evolve pending` — phải thấy candidate.
 /evolve study <chủ đề>    bảo agent nghiên cứu chủ đề/link rồi lưu thành skill
 /evolve approve <name>    duyệt skill staged (khi mode=draft)
 /evolve undo [ledgerId]   hoàn tác (không tham số = xem ledger gần nhất)
-/evolve curator           chạy curator ngay
+/evolve curator [consolidate]  curator ngay (+ vòng gộp umbrella LLM)
 /evolve on|off            bật/tắt (lưu bền qua restart)
 ```
 
@@ -119,21 +139,52 @@ Trong `cordis.patch.yml` của profile (mọi trường đều tùy chọn):
 | `staleDays` / `archiveDays` | `30` / `90` | Mốc curator |
 | `curatorIntervalMinutes` | `60` | Chu kỳ curator nền |
 | `review.mode` | `both` | `foreground` chỉ agent tự lưu trong lượt (0 call thêm) · `background` chỉ review nền · `both` cả hai |
-| `review.everyTurns` | `5` | Số lượt thực chất giữa hai lần review nền |
-| `review.minToolCalls` | `3` | Tổng tool call tối thiểu trong cửa sổ đó |
+| `review.memoryEveryTurns` | `5` | Lượt user giữa hai lần review memory (Hermes: 10) |
+| `review.skillEveryToolCalls` | `10` | Lượt gọi tool giữa hai lần review skill (Hermes: 10) |
+| `review.everyTurns` / `review.minToolCalls` | `5` / `3` | Key cũ 0.2.0, vẫn đọc được (`everyTurns` → `memoryEveryTurns`) |
+| `memoryCharLimit` / `userCharLimit` | `8000` / `3000` | Ngân sách ký tự kho lesson (Hermes: 2200/1375) |
+| `curatorConsolidate` | `false` | Bật vòng LLM gộp umbrella mỗi lần curator chạy |
 | `review.timeoutMinutes` | `10` | Timeout một lần review nền |
 | `review.provider` | `spawn` | Provider của `ctx.subagents` |
 
 Dữ liệu ở `$DSH_HOME/self-evolve/` (candidates, lessons, ledger, backups,
 archive, staging, state). Skill ở `$DSH_HOME/skills/<name>/SKILL.md`.
 
+## Lấy gì từ Hermes Agent (0.3.0)
+
+Đọc source [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)
+(commit `6640608`, 24/12/2026, MIT — xem `LICENSE` của Hermes; phần ở đây
+là diễn đạt lại cơ chế, không chép nguyên văn prompt dài):
+
+- `agent/background_review.py` — prompt review tách memory/skill/combined,
+  routing một-fact-một-kho, grounding, danh sách *do-not-capture*,
+  thứ tự ưu tiên patch skill đang dùng → umbrella → support file → tạo mới,
+  "Nothing to save" không phải mặc định.
+- `agent/review_signals.py` — nhịp review tách đôi + reset khi tự lưu.
+- `tools/skill_manager_tool.py` — support file
+  `references/templates/scripts/assets`, read-before-write ép bằng code,
+  trần tên/description, kỷ luật tên class-level.
+- `tools/memory_tool.py` + `memory_tool_store.py` — kho bounded hai target,
+  đầy thì từ chối kèm inventory để model consolidate.
+- `agent/curator.py` — pinned miễn trừ, stale hồi active, vòng gộp
+  umbrella là opt-in.
+- `agent/learn_prompt.py` — chuẩn authoring cho `/evolve study`
+  (description ~60 ký tự đầu phải route được, nguồn lớn thì SKILL.md mỏng
+  + `references/`).
+
+Không lấy: ngưỡng stale/archive 14/30 ngày của Hermes (giữ 30/90, đỡ mất
+skill khi anh ít dùng dsh), ngân sách memory 2200/1375 mặc định (digest
+của mình chỉ inject subset nên để rộng hơn, chỉnh được về đúng số Hermes),
+và việc Hermes cho review sửa cả skill viết tay — ở đây vẫn cấm đụng skill
+viết tay. Migration từ 0.2.0: không cần làm gì, config cũ vẫn đọc được,
+dữ liệu giữ nguyên; chỉ lưu ý patch skill giờ cần `view` trước.
+
 ## Giới hạn thật lòng
 
 - Không có vòng eval/benchmark: chất lượng skill phụ thuộc model có chịu
   tự lưu và viết tốt hay không. Guide + mô tả tool + review nền ép *nhìn
   thấy* và nhắc, nhưng không ép được model.
-- Review nền tốn thêm model call (một subagent mỗi `everyTurns` lượt thực
-  chất) và child không bị giới hạn tool bằng code (host spec không có
+- Review nền tốn thêm model call (một subagent mỗi khi đến hạn memory/skill) và child không bị giới hạn tool bằng code (host spec không có
   allowlist) — chỉ giới hạn bằng prompt + cổng provenance/vệ sinh của tool.
 - Regex bắt tín hiệu có thể hụt cách diễn đạt lạ; bù lại `/evolve review`
   ép quét tay được, và model tự ghi lesson/skill bất cứ lúc nào qua tool.
