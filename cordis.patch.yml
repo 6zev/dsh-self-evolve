@@ -8,3 +8,6 @@
           mode: both            # foreground | background | both
           memoryEveryTurns: 5   # user turns between memory reviews (Hermes: 10)
           skillEveryToolCalls: 10 # tool iterations between skill reviews (Hermes: 10)
+          agentInitiated: true    # agent may call evolve_reflect anytime it decides
+          reflectCooldownSeconds: 60
+          checkpointToolCalls: 8  # heavy-turn save/reflect/skip checkpoint (0=off)

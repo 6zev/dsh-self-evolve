@@ -34,19 +34,41 @@ system prompt dạy agent: thấy **kỹ thuật mới**, **bài khó gỡ đư�
 candidate; lưu xong báo một dòng ngắn. Skill viết bằng ngôn ngữ của anh,
 patch skill cũ trước khi tạo mới, không lưu secret/fact dùng một lần.
 
-**0b. Review nền (vòng Hermes).** Nhịp tách đôi như Hermes
-(`agent/review_signals.py`): review *memory* đếm lượt user
-(`review.memoryEveryTurns`, mặc định 5; Hermes 10), review *skill* đếm
-lượt gọi tool (`review.skillEveryToolCalls`, mặc định 10 như Hermes);
-hai bộ đếm reset độc lập, và agent tự lưu foreground cũng reset bộ đếm
-tương ứng. Đến hạn, plugin fork một subagent review qua
-`ctx.subagents.startActivation` (provider `spawn`, API thật trong source host):
-nó đọc digest hội thoại gần đây + danh sách skill/lesson/candidate rồi **tự
-quyết** lưu/patch/dismiss/không lưu, kết quả vào ledger + `/evolve status`.
-Đây là phần duy nhất tốn thêm model call — tắt bằng `review.mode: foreground`.
-Host không có subagents service/provider hoặc chưa bắt được parent agent thì
-tự hạ xuống foreground-only và `/evolve status` nói rõ lý do. Ép chạy ngay:
+**0b. Agent tự quyết định lúc review (0.3.1).** Ngoài nhịp cố định, agent
+tự gọi tool **`evolve_reflect`** bất cứ lúc nào *nó* thấy đáng: xong việc
+khó/nhiều bước, vừa sửa sai rồi gỡ được, thấy pattern lặp qua các lượt, sắp
+bị nén context, cuối phiên dài. Bắt buộc kèm `reason` (lý do của chính
+agent, ghi vào ledger với `trigger=agent`), chọn `scope`
+memory/skill/combined + `focus` tùy chọn. Có kênh nền thì review chạy ngay;
+không có thì tool trả checklist tự rà soát để agent làm foreground trong
+lượt. Cooldown 60s (`review.reflectCooldownSeconds`) chống gọi máy móc mỗi
+lượt, review con không tự kích hoạt review nữa (chống vòng lặp), tắt hẳn
+bằng `review.agentInitiated: false`. Thêm **checkpoint tự đánh giá**: lượt
+nặng (≥8 tool call, `review.checkpointToolCalls`, 0 = tắt) hoặc tool fail
+rồi gỡ được thì digest hiện một dòng hỏi *save / reflect / skip* đúng một
+lần — plugin chỉ đưa khoảnh khắc ra, quyết định là của agent, bỏ qua là
+dismiss. `/evolve status` hiện lần agent tự reflect gần nhất + lý do.
+
+**0c. Review nền theo nhịp (vòng Hermes) — lưới an toàn, không phải cổng.**
+Nhịp tách đôi như Hermes (`agent/review_signals.py`): review *memory* đếm
+lượt user (`review.memoryEveryTurns`, mặc định 5; Hermes 10), review
+*skill* đếm lượt gọi tool (`review.skillEveryToolCalls`, mặc định 10 như
+Hermes); hai bộ đếm reset độc lập, agent tự lưu foreground hay tự reflect
+cũng reset bộ đếm tương ứng. Nhịp này chỉ là **sàn** bắt những gì agent bỏ
+sót — guide dặn rõ không bao giờ chờ bộ đếm khi đã thấy thứ đáng giữ. Đến
+hạn, plugin fork một subagent review qua `ctx.subagents.startActivation`
+(provider `spawn`, API thật trong source host): nó đọc digest hội thoại gần
+đây + danh sách skill/lesson/candidate rồi **tự quyết**
+lưu/patch/dismiss/không lưu, kết quả vào ledger + `/evolve status`. Đây là
+phần duy nhất tốn thêm model call — tắt bằng `review.mode: foreground`
+(agent tự reflect lúc đó nhận checklist foreground, 0 call thêm). Host
+không có subagents service/provider hoặc chưa bắt được parent agent thì tự
+hạ xuống foreground-only và `/evolve status` nói rõ lý do. Ép chạy ngay:
 `/evolve review bg`.
+
+Ba lớp quyết định, theo thứ tự: **(1) agent tự quyết bất cứ lúc nào**
+(lưu ngay / `evolve_reflect` / bỏ qua kèm lý do) → **(2) nhịp review nền
+5/10** làm lưới an toàn → **(3) hàng candidate** bắt tín hiệu deterministic.
 
 1. **Bắt tín hiệu (lưới an toàn)** từ `session/event` (regex + hình dạng lượt, 0 model call):
    - anh sửa nó ("sai rồi", "đừng…", "không phải", "that's wrong", "don't…")
@@ -72,6 +94,8 @@ tự hạ xuống foreground-only và `/evolve status` nói rõ lý do. Ép ch�
      `consolidate`/`replace` thay vì âm thầm đuổi lesson cũ. Có thêm
      `search`/`usage`.
    - `evolve_candidates` — xem/bỏ qua candidate kèm lý do.
+   - `evolve_reflect` — agent tự quyết định review ngay (kèm lý do của nó),
+     không chờ nhịp 5/10; xem mục 0b.
 4. **Lesson được inject lại** vào các phiên sau qua runtime context (có trần
    ký tự), nên lỗi cũ không lặp lại.
 5. **Support file kiểu Hermes**: skill có thể kèm `references/` (chiều sâu
@@ -142,6 +166,9 @@ Trong `cordis.patch.yml` của profile (mọi trường đều tùy chọn):
 | `review.memoryEveryTurns` | `5` | Lượt user giữa hai lần review memory (Hermes: 10) |
 | `review.skillEveryToolCalls` | `10` | Lượt gọi tool giữa hai lần review skill (Hermes: 10) |
 | `review.everyTurns` / `review.minToolCalls` | `5` / `3` | Key cũ 0.2.0, vẫn đọc được (`everyTurns` → `memoryEveryTurns`) |
+| `review.agentInitiated` | `true` | Cho agent tự gọi `evolve_reflect` bất cứ lúc nào nó quyết định |
+| `review.reflectCooldownSeconds` | `60` | Cooldown giữa hai lần agent tự reflect (chống gọi máy móc) |
+| `review.checkpointToolCalls` | `8` | Lượt ≥ số tool call này (hoặc fail rồi gỡ được) thì hiện checkpoint save/reflect/skip một lần; `0` = tắt |
 | `memoryCharLimit` / `userCharLimit` | `8000` / `3000` | Ngân sách ký tự kho lesson (Hermes: 2200/1375) |
 | `curatorConsolidate` | `false` | Bật vòng LLM gộp umbrella mỗi lần curator chạy |
 | `review.timeoutMinutes` | `10` | Timeout một lần review nền |
@@ -196,9 +223,10 @@ dữ liệu giữ nguyên; chỉ lưu ý patch skill giờ cần `view` trước
 ## Phát triển
 
 ```sh
-npm test   # node --test, 26 test: signals VN/EN, dedup, provenance,
+npm test   # node --test, 46 test: signals VN/EN, dedup, provenance,
            # ledger undo, curator, guide chủ động, background review
-           # scheduling/throttle/timeout/degrade, study, mock-ctx smoke
+           # scheduling/throttle/timeout/degrade, study, mock-ctx smoke,
+           # agent-initiated reflect (cooldown/loop/fallback), checkpoint
 ```
 
 MIT © 6zev
