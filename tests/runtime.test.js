@@ -36,7 +36,7 @@ test('smoke: apply() registers tools, command, guide, digest; event flow queues 
   const { ctx, tools, commands, listeners, sections, contexts } = mockCtx();
   const rt = apply(ctx, { dshHome: root });
 
-  assert.deepEqual([...tools.keys()].sort(), ['evolve_candidates', 'evolve_lesson', 'evolve_reflect', 'evolve_skill_manage']);
+  assert.deepEqual([...tools.keys()].sort(), ['evolve_candidates', 'evolve_lesson', 'evolve_note', 'evolve_reflect', 'evolve_skill_manage']);
   assert.ok(commands.has('evolve'));
   assert.equal(sections[0].name, 'dsh-self-evolve:guide');
   assert.match(sections[0].text, /NEW TECHNIQUE/);

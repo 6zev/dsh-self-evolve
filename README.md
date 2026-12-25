@@ -2,9 +2,10 @@
 
 A Hermes/OpenMinis-style self-evolution plugin for dsh: **the agent notices
 new techniques, hard-won fixes, and workarounds itself and saves them as
-skills, and remembers errors/lessons across sessions** — without being
-asked. Defaults: **ON + auto-apply** (no staging queue waiting for approval,
-no silent accumulation threshold).
+skills, remembers errors/lessons across sessions, and keeps working notes
+for in-progress task state** — without being asked. Defaults: **ON +
+auto-apply** (no staging queue waiting for approval, no silent accumulation
+threshold).
 
 ## Why not an existing plugin?
 
@@ -101,6 +102,33 @@ catching deterministic signals.
    - `evolve_candidates` — list/dismiss candidates with a reason.
    - `evolve_reflect` — the agent's own decision to review now (with its
      reason), not waiting for the 5/10 cadence; see 0b.
+   - `evolve_note` — working notes, the third memory tier (0.4.0); see 3b.
+3b. **Working notes (`evolve_note`)** — task state that is not yet (or
+   never will be) a durable lesson/skill: in-progress work, a hypothesis
+   being tested, measured numbers, "file X is where to fix", a decision
+   pending the user. Routing the guide teaches: **unsure/task-specific →
+   note; true long-term → lesson; repeatable steps → skill.** Notes are
+   raw material; lessons/skills are the finished product.
+
+   | Tier | Holds | Lifetime | Injected |
+   |---|---|---|---|
+   | note | working state, may be wrong | until done (+7d archive) | pinned + recent, title + first line |
+   | lesson | durable fact/rule/preference | bounded store, consolidated | top-ranked subset |
+   | skill | reusable procedure | curator stale/archive | host skill catalog |
+
+   Actions: `add|update|list|search|done|delete|pin|unpin|promote`.
+   Scope: `workspace` (default, keyed by session cwd, follows the project
+   across sessions), `global`, or `session` (in-memory only, dies with the
+   session, never injected later). Only pinned + recent workspace/global
+   notes inject, compactly (title + first line, `notes.injectMax` /
+   `notes.injectChars` caps); full text via `list`/`search`. Caps refuse
+   with the current inventory (Hermes-style): 4000 chars/note, 50 active
+   per workspace. Near-identical titles warn. `done` notes archive after
+   `notes.archiveDoneDays` (7). `promote` graduates a mature note into a
+   lesson and archives the note; the background review also reads active
+   notes and promotes/dones them. Storage:
+   `$DSH_HOME/self-evolve/notes/notes.json`, ledgered + undoable, same
+   credential hygiene as lessons.
 4. **Lessons are injected back** into later sessions via runtime context
    (character-capped), so old errors do not repeat.
 5. **Hermes-style support files**: a skill may carry `references/` (topical
@@ -142,9 +170,11 @@ waiting. Vietnamese corrections work too, with or without diacritics.
 ## Commands
 
 ```
-/evolve status            state, skill/lesson/candidate counts
+/evolve status            state, skill/lesson/note/candidate counts
 /evolve pending           pending candidates
 /evolve list              skill list (🧬 = self-evolved, ✋ = hand-written)
+/evolve notes [scope]     working notes (workspace|global|session)
+/evolve note done <id>    mark a working note done
 /evolve review            force-scan the current turn into candidates
 /evolve review bg         force a background review now
 /evolve study <topic>     have the agent research a topic/link and save it as a skill
@@ -181,9 +211,14 @@ In the profile's `cordis.patch.yml` (every field optional):
 | `curatorConsolidate` | `false` | Run the LLM umbrella-merge pass on each curator run |
 | `review.timeoutMinutes` | `10` | Timeout for one background review |
 | `review.provider` | `spawn` | `ctx.subagents` provider |
+| `notes.enabled` | `true` | Working-notes tier on/off |
+| `notes.injectMax` / `notes.injectChars` | `10` / `1200` | Notes in the injected digest / its character cap |
+| `notes.maxBodyChars` | `4000` | Per-note body cap |
+| `notes.maxActivePerWorkspace` | `50` | Active-note cap per workspace (and the global bucket); refusal lists current notes |
+| `notes.archiveDoneDays` | `7` | Done/promoted notes archive after this many days (lazy sweep) |
 
-Data lives in `$DSH_HOME/self-evolve/` (candidates, lessons, ledger,
-backups, archive, staging, state). Skills live in
+Data lives in `$DSH_HOME/self-evolve/` (candidates, lessons, notes/,
+ledger, backups, archive, staging, state). Skills live in
 `$DSH_HOME/skills/<name>/SKILL.md`.
 
 ## What was taken from Hermes Agent (0.3.0)
@@ -238,10 +273,11 @@ a skill now requires `view` first.
 ## Development
 
 ```sh
-npm test   # node --test, 46 tests: VN/EN signals, dedup, provenance,
+npm test   # node --test, 55 tests: VN/EN signals, dedup, provenance,
            # ledger undo, curator, proactive guide, background review
            # scheduling/throttle/timeout/degrade, study, mock-ctx smoke,
-           # agent-initiated reflect (cooldown/loop/fallback), checkpoint
+           # agent-initiated reflect (cooldown/loop/fallback), checkpoint,
+           # working notes (scope isolation, caps, sweep, promote, undo)
 ```
 
 MIT © 6zev

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Self-Evolve",
-    "description": "Agent proactively saves skills/lessons and decides itself when to reflect; cadence background review and candidate queue as safety nets. On by default."
+    "description": "Agent proactively saves skills/lessons/working notes and decides itself when to reflect; cadence background review and candidate queue as safety nets. On by default."
   }
 }
