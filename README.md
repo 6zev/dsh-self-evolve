@@ -128,7 +128,13 @@ catching deterministic signals.
    lesson and archives the note; the background review also reads active
    notes and promotes/dones them. Storage:
    `$DSH_HOME/self-evolve/notes/notes.json`, ledgered + undoable, same
-   credential hygiene as lessons.
+   credential hygiene as lessons. Scope is enforced in code (0.4.1): the
+   review only sees the current workspace's notes (+global), a workspace
+   note is mutable only from its own workspace (`allowCrossWorkspace=true`
+   is the explicit override), pinned notes hold a guaranteed slice of
+   the runtime digest (lessons truncate first), and undo restores exact
+   note snapshots — undoing a promote archives only a lesson that
+   promote created, never a pre-existing lesson it merely reinforced.
 4. **Lessons are injected back** into later sessions via runtime context
    (character-capped), so old errors do not repeat.
 5. **Hermes-style support files**: a skill may carry `references/` (topical
