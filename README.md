@@ -135,6 +135,10 @@ catching deterministic signals.
    the runtime digest (lessons truncate first), and undo restores exact
    note snapshots — undoing a promote archives only a lesson that
    promote created, never a pre-existing lesson it merely reinforced.
+   All tool outputs pass a lossless-JSON sanitizer at the boundary
+   (0.4.2): optional fields such as a hand-written skill's missing
+   `createdAt` are omitted instead of leaking `undefined`, which the
+   host rejects ("value is not lossless JSON").
 4. **Lessons are injected back** into later sessions via runtime context
    (character-capped), so old errors do not repeat.
 5. **Hermes-style support files**: a skill may carry `references/` (topical

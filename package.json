@@ -1,6 +1,6 @@
 {
   "name": "dsh-self-evolve",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "DeepSeek Harness plugin: Hermes-style self-learning — agent proactively saves skills/lessons/working notes in-turn and decides itself when to reflect (evolve_reflect), split-cadence background review as safety net, support files, read-before-write, bounded lesson consolidation, curator umbrella pass, Vietnamese+English candidate queue, ledger+undo. Defaults ON.",
   "type": "module",
   "engines": {
